@@ -6,7 +6,7 @@
 
 ## 功能
 
-- **匯入影片或音檔**：支援 mp4、mkv、avi、mov、wmv、webm、flv、ts、m2ts、mpg、mp3、wav、m4a、flac 等常見格式。也可以把檔案拖到啟動檔上直接開啟。
+- **匯入影片或音檔**：支援 mp4、mkv、avi、mov、wmv、webm、flv、ts、m2ts、mpg、mp3、wav、m4a、flac 等常見格式。Linux 可用 `./run_linux.sh /path/to/影片.mp4` 直接開啟；Windows 可以把檔案拖到 `開啟對稿.bat` 上。
 - **選擇音軌**：播放列的「音軌」會列出檔案裡的每一條聲音，包含語言、名稱、編碼，以及立體聲或 5.1。選哪一條，播放和轉文字就聽哪一條。影片內建的字幕會先關掉，右邊只顯示你正在改的字幕。
 - **語音轉文字**：使用 faster-whisper 搭配 fw-turbo 模型辨識。整段辨識完後，會依照沒有人說話的空窗，把每句字幕的時間對到真正有聲音的地方，再一次列出。
 - **自動讀取既有字幕**：影片旁邊如果已經有同名的 txt，會直接載入到右邊。也可以按「打開文字」載入其他 txt 或 srt。
@@ -77,10 +77,10 @@ chmod +x install_linux.sh run_linux.sh
 `install_linux.sh` 會做這些事：
 
 1. 檢查並安裝系統套件：`python3`、`python3-venv`、`python3-tk`、`ffmpeg`、`vlc`、`fonts-noto-cjk`（需要 sudo 密碼）。
-2. 在專案裡建立 `.venv`，並安裝 `requirements.txt` 裡的 Python 套件。torch 會安裝 CPU 版，容量比較小。
-3. 在桌面和應用程式選單建立「對稿」捷徑。
+2. 在專案裡建立 `.venv`，並安裝 Python 套件。torch 會安裝 CPU 版，容量比較小。
+3. 從 `對稿.png.b64` 還原圖示，並在桌面和應用程式選單建立「對稿」捷徑。
 
-如果沒有 sudo 權限，腳本會列出需要自己安裝的套件。
+如果沒有 sudo 權限，腳本會列出需要自己安裝的套件。若只是缺少 `python3-tk`，會再嘗試把相關 `.deb` 解壓到 `.localdebs`，讓 `run_linux.sh` 仍能載入 tkinter。
 
 ### 方法二：手動安裝
 
@@ -91,10 +91,12 @@ sudo apt install python3 python3-venv python3-tk ffmpeg vlc fonts-noto-cjk
 git clone https://github.com/junwen0521/duigao.git
 cd duigao
 python3 -m venv --system-site-packages .venv
-.venv/bin/pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+.venv/bin/pip install faster-whisper numpy tqdm "opencc-python-reimplemented>=0.1.7" onnxruntime
+.venv/bin/pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 ```
 
 建立 venv 時加上 `--system-site-packages`，venv 才能使用系統安裝的 tkinter。
+不要對整份 `requirements.txt` 加上 `--extra-index-url` 來安裝 torch，因為 pip 仍可能從 PyPI 裝到 CUDA 版。
 
 ### 開啟
 
@@ -102,7 +104,7 @@ python3 -m venv --system-site-packages .venv
 - 或在終端機執行 `./run_linux.sh`。
 - 直接開啟某支影片：`./run_linux.sh /path/to/影片.mp4`。
 
-`run_linux.sh` 會自己找到專案裡的 `.venv`，處理 Snap 版 VLC 需要的函式庫路徑，並在系統沒有 ffmpeg 時改用 venv 裡的備援版本。執行紀錄寫在 `~/.local/state/duigao/對稿.log`。
+`run_linux.sh` 會自己找到專案裡的 `.venv`，處理 Snap 版 VLC 需要的函式庫路徑，並在系統沒有 ffmpeg 時改用 venv 裡的備援版本。執行紀錄寫在 `~/.local/state/duigao/對稿.log`。從終端機啟動時，同樣的輸出也會顯示在終端機裡。
 
 ## Windows 安裝
 
@@ -158,7 +160,7 @@ DUIGAO_MODEL=medium DUIGAO_DEVICE=auto ./run_linux.sh
 ## Linux 疑難排解
 
 **點了捷徑沒有反應**
-查看 `~/.local/state/duigao/對稿.log`，或在終端機執行 `./run_linux.sh` 看錯誤訊息。
+查看 `~/.local/state/duigao/對稿.log`。若從終端機執行 `./run_linux.sh`，錯誤訊息也會直接印出來。
 
 **出現 `No module named 'tkinter'`**
 沒有安裝 tkinter。執行 `sudo apt install python3-tk`。如果 venv 是在安裝 python3-tk 之前建立的，而且沒有加 `--system-site-packages`，請刪除 `.venv` 後重新執行 `./install_linux.sh`。
@@ -167,7 +169,7 @@ DUIGAO_MODEL=medium DUIGAO_DEVICE=auto ./run_linux.sh
 舊版把副檔名用 Windows 的分號隔開（`*.mp4;*.mkv`），Linux 的 Tk 會把整串當成一個條件，所以什麼都篩不到。這個版本會依照系統改用空白分隔，並同時列出大寫副檔名（例如 `*.MP4`）。匯出 SRT 的視窗也已經一起修正。
 
 **影片畫面是黑的，或沒有嵌在視窗裡**
-- 播放是把 VLC 嵌在 Tk 視窗裡，Tk 使用 X11。Wayland 桌面（Ubuntu 預設）會透過 XWayland 顯示，一般可以直接使用。如果畫面異常，可以先登出，在登入畫面改選「Ubuntu on Xorg」。
+- 播放是把 VLC 嵌在 Tk 視窗裡，Tk 使用 X11。程式會要求 VLC 使用 X11 畫面輸出（`xcb_x11`）。Wayland 桌面（Ubuntu 預設）會透過 XWayland 顯示，一般可以直接使用。如果畫面異常，可以先登出，在登入畫面改選「Ubuntu on Xorg」。
 - 確認有安裝 VLC：`sudo apt install vlc`。如果 VLC 裝在其他位置，可以用環境變數 `VLC_DIR` 指定 libvlc 所在的資料夾。
 - Snap 版 VLC 的解碼外掛需要 snap 裡的函式庫。請用 `run_linux.sh` 或桌面捷徑開啟，不要直接執行 `python3 對稿.py`。
 
@@ -197,9 +199,9 @@ DUIGAO_MODEL=medium DUIGAO_DEVICE=auto ./run_linux.sh
 | `install_linux.sh` | Linux 安裝腳本 |
 | `開啟對稿.bat` | Windows 啟動檔 |
 | `requirements.txt` | Python 套件清單 |
-| `對稿.png` | 圖示。GitHub 上以 `對稿.png.b64` 保存，執行 `install_linux.sh` 時會還原成 `對稿.png`。如果沒有執行安裝腳本，可以用 `base64 -d 對稿.png.b64 > 對稿.png` 還原 |
+| `對稿.png` | 圖示。GitHub 上以 `對稿.png.b64` 保存；`install_linux.sh`、`run_linux.sh` 和主程式都會在需要時還原成 `對稿.png`。也可以手動執行 `base64 -d 對稿.png.b64 > 對稿.png` |
 | `對稿.png.b64` | 圖示的 base64 版本 |
-| `使用說明.txt` | 簡短的使用說明 |
+| `使用說明.txt` | 簡短的使用說明（Windows 與 Linux） |
 
 ## 授權
 

@@ -4,8 +4,9 @@
 不用另外打開 VLC，也不用在記事本和播放器之間跳。
 
 開啟：
-雙擊「開啟對稿.bat」。
-也可以把影片拖到這個 bat 上。
+Windows：雙擊「開啟對稿.bat」。也可以把影片拖到這個 bat 上。
+Linux：執行 ./install_linux.sh 之後，點桌面的「對稿」，或執行 ./run_linux.sh。
+也可以：./run_linux.sh /path/to/影片.mp4
 
 用法：
 1. 按「匯入影片」。mkv、mp4、avi、mov、webm、flv、ts 這些都能開。
@@ -34,6 +35,7 @@
 滾輪往下看字幕時會暫停跟著，勾回「跟著播放」就回到現在這句。
 
 播放用的是這台電腦已經裝好的 VLC，只是嵌在這個視窗裡。
-轉文字用的是同資料夾的 fw-turbo 模型。
+轉文字預設會找同資料夾的 fw-turbo 模型；找不到時會自動下載 large-v3-turbo。
 時間對齊用的是同資料夾的 stable-ts（授權見 stable-ts-LICENSE）。
 簡體和繁體的轉換用的是開源的 OpenCC。
+Linux 的詳細安裝與疑難排解見 README.md。
