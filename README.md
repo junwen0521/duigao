@@ -197,7 +197,8 @@ DUIGAO_MODEL=medium DUIGAO_DEVICE=auto ./run_linux.sh
 | `install_linux.sh` | Linux 安裝腳本 |
 | `開啟對稿.bat` | Windows 啟動檔 |
 | `requirements.txt` | Python 套件清單 |
-| `對稿.png` | 圖示 |
+| `對稿.png` | 圖示。GitHub 上以 `對稿.png.b64` 保存，執行 `install_linux.sh` 時會還原成 `對稿.png`。如果沒有執行安裝腳本，可以用 `base64 -d 對稿.png.b64 > 對稿.png` 還原 |
+| `對稿.png.b64` | 圖示的 base64 版本 |
 | `使用說明.txt` | 簡短的使用說明 |
 
 ## 授權

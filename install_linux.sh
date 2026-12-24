@@ -56,6 +56,11 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
     "$VPY" -m pip install static-ffmpeg || true
 fi
 
+# GitHub 上的圖示以 base64 保存，這裡還原成 對稿.png
+if [ ! -f "$APP/對稿.png" ] && [ -f "$APP/對稿.png.b64" ]; then
+    base64 -d "$APP/對稿.png.b64" > "$APP/對稿.png"
+fi
+
 echo "==> 建立啟動捷徑"
 chmod +x "$APP/run_linux.sh" "$APP/對稿.py"
 DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
