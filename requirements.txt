@@ -1,0 +1,13 @@
+# 對稿需要的 Python 套件
+# 時間對齊用的 stable-ts 2.19.1 已經附在 stable_whisper/ 資料夾裡，不用另外安裝。
+faster-whisper>=1.0,<2
+numpy
+tqdm
+# stable-ts 的空窗偵測（Silero VAD）需要 torch。Linux 建議裝 CPU 版：
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
+torchaudio
+# ONNX 版 Silero 空窗偵測
+onnxruntime
+# 簡體／繁體（含台灣用詞）轉換
+opencc-python-reimplemented>=0.1.7
