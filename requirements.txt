@@ -3,11 +3,12 @@
 faster-whisper>=1.0,<2
 numpy
 tqdm
-# stable-ts 的空窗偵測（Silero VAD）需要 torch。Linux 建議裝 CPU 版：
-#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# stable-ts 的空窗偵測（Silero VAD）需要 torch。Linux 請裝 CPU 版，不要直接
+# pip install -r requirements.txt，否則可能裝到體積很大的 CUDA 版：
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 torch
 torchaudio
-# ONNX 版 Silero 空窗偵測
+# ONNX 版 Silero 空窗偵測（避開 PyTorch 2.9+ 移除 torch.jit.load 的問題）
 onnxruntime
 # 簡體／繁體（含台灣用詞）轉換
 opencc-python-reimplemented>=0.1.7

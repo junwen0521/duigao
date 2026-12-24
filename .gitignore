@@ -26,6 +26,9 @@ ctranslate2*/
 *.orig
 *.before-*
 
+# 由 對稿.png.b64 還原的圖示
+對稿.png
+
 # 影片、音檔與產生的字幕
 *.mp4
 *.mkv

@@ -16,22 +16,67 @@ from tkinter import filedialog, messagebox, ttk
 ROOT = os.path.dirname(os.path.abspath(__file__))
 IS_WINDOWS = sys.platform.startswith("win")
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_FFMPEG_PROCS = set()
+_FFMPEG_LOCK = threading.Lock()
 
 
-def _ffmpeg_fallbacks():
-    """ffmpeg 不在 PATH 時的備援位置：專案 .venv 裡的 static-ffmpeg，或專案旁的 ffmpeg 資料夾。"""
+def _tool_names(tool):
+    if IS_WINDOWS:
+        return (tool + ".exe", tool)
+    return (tool,)
+
+
+def _usable_bin(path):
+    if not path or not os.path.isfile(path):
+        return False
+    if IS_WINDOWS:
+        return True
+    return os.access(path, os.X_OK)
+
+
+def _tool_fallbacks(tool):
+    """ffmpeg / ffprobe 不在 PATH 時的備援位置：專案 .venv 裡的 static-ffmpeg，或專案旁的 ffmpeg 資料夾。"""
     import glob
 
-    names = ("ffmpeg.exe",) if IS_WINDOWS else ("ffmpeg",)
     found = []
-    for name in names:
+    for name in _tool_names(tool):
         found.append(os.path.join(ROOT, "ffmpeg", "bin", name))
         found.append(os.path.join(ROOT, "ffmpeg", name))
         found.extend(sorted(glob.glob(os.path.join(ROOT, ".venv", "lib", "python3*", "site-packages", "static_ffmpeg", "bin", "*", name))))
         found.extend(sorted(glob.glob(os.path.join(ROOT, ".venv", "Lib", "site-packages", "static_ffmpeg", "bin", "*", name))))
     return found
-IS_WINDOWS = sys.platform.startswith("win")
-CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _register_ffmpeg(proc):
+    with _FFMPEG_LOCK:
+        _FFMPEG_PROCS.add(proc)
+
+
+def _unregister_ffmpeg(proc):
+    with _FFMPEG_LOCK:
+        _FFMPEG_PROCS.discard(proc)
+
+
+def stop_ffmpeg_procs():
+    with _FFMPEG_LOCK:
+        procs = list(_FFMPEG_PROCS)
+    for proc in procs:
+        if proc.poll() is not None:
+            continue
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    for proc in procs:
+        if proc.poll() is not None:
+            continue
+        try:
+            proc.wait(timeout=1.5)
+        except Exception:
+            try:
+                proc.kill()
+            except OSError:
+                pass
 
 MEDIA_EXTENSIONS = (
     ".mp4", ".m4v", ".mkv", ".avi", ".mov", ".wmv", ".webm", ".flv",
@@ -269,20 +314,26 @@ def ffmpeg_bin():
     found = shutil.which("ffmpeg")
     if found:
         return found
-    for candidate in _ffmpeg_fallbacks():
-        if os.path.isfile(candidate):
+    for candidate in _tool_fallbacks("ffmpeg"):
+        if _usable_bin(candidate):
             return candidate
     return None
 
 
 def ffprobe_bin():
+    found = shutil.which("ffprobe")
+    if found:
+        return found
     ffmpeg = ffmpeg_bin()
     if ffmpeg:
-        for name in ("ffprobe.exe", "ffprobe"):
+        for name in _tool_names("ffprobe"):
             candidate = os.path.join(os.path.dirname(ffmpeg), name)
-            if os.path.isfile(candidate):
+            if _usable_bin(candidate):
                 return candidate
-    return shutil.which("ffprobe")
+    for candidate in _tool_fallbacks("ffprobe"):
+        if _usable_bin(candidate):
+            return candidate
+    return None
 
 
 def display_size(path):
@@ -437,7 +488,7 @@ def probe_audio_tracks(path):
     return tracks, min(chosen, len(tracks) - 1)
 
 
-def load_audio(path, stream_index=None):
+def load_audio(path, stream_index=None, stop_event=None):
     import numpy as np
 
     ffmpeg = ffmpeg_bin()
@@ -447,16 +498,41 @@ def load_audio(path, stream_index=None):
     if stream_index is not None:
         command.extend(["-map", f"0:{int(stream_index)}"])
     command.extend(["-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", "16000", "-"])
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
+        stderr=subprocess.PIPE,
         creationflags=CREATE_NO_WINDOW,
     )
-    if proc.returncode != 0 or not proc.stdout:
-        raise RuntimeError("讀不到這支檔案的聲音。")
-    return np.frombuffer(proc.stdout, np.int16).astype(np.float32) / 32768.0
+    _register_ffmpeg(proc)
+    stdout = b""
+    stderr = b""
+    try:
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    proc.kill()
+                raise Stopped()
+            try:
+                stdout, stderr = proc.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        _unregister_ffmpeg(proc)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    if proc.returncode != 0 or not stdout:
+        detail = (stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        hint = detail[-1] if detail else ""
+        raise RuntimeError("讀不到這支檔案的聲音。" + ((" " + hint) if hint else ""))
+    return np.frombuffer(stdout, np.int16).astype(np.float32) / 32768.0
 
 
 def convert_chinese(text, config):
@@ -499,8 +575,6 @@ def model_dir():
         os.path.join(home, ".cache", "duigao", "fw-turbo"),
         os.path.join(home, ".local", "share", "duigao", "fw-turbo"),
     ]
-    if IS_WINDOWS:
-        candidates.append(os.path.join(home, "Desktop", "音檔轉文字", "fw-turbo"))
     for folder in candidates:
         if _is_model_folder(folder):
             return folder
@@ -538,24 +612,99 @@ def _has_libvlc(folder):
         return False
 
 
+def _linux_multiarch():
+    try:
+        machine = os.uname().machine
+    except Exception:
+        return ""
+    return {
+        "x86_64": "x86_64-linux-gnu",
+        "amd64": "x86_64-linux-gnu",
+        "aarch64": "aarch64-linux-gnu",
+        "arm64": "aarch64-linux-gnu",
+        "armv7l": "arm-linux-gnueabihf",
+        "armv6l": "arm-linux-gnueabihf",
+        "i386": "i386-linux-gnu",
+        "i686": "i386-linux-gnu",
+    }.get(machine, "")
+
+
+def _ldconfig_libvlc_dir():
+    ldconfig = shutil.which("ldconfig") or "/sbin/ldconfig"
+    if not os.path.exists(ldconfig):
+        return None
+    try:
+        output = subprocess.check_output(
+            [ldconfig, "-p"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in output.splitlines():
+        if "libvlc.so" not in line or "=>" not in line:
+            continue
+        folder = os.path.dirname(line.split("=>", 1)[1].strip())
+        if _has_libvlc(folder):
+            return folder
+    return None
+
+
 def find_vlc():
     candidates = [
         os.environ.get("VLC_DIR"),
         os.path.join(ROOT, "vlc"),
         r"C:\Program Files\VideoLAN\VLC",
         r"C:\Program Files (x86)\VideoLAN\VLC",
-        "/usr/lib/x86_64-linux-gnu",
-        "/usr/lib",
-        "/usr/local/lib",
-        "/snap/vlc/current/usr/lib",
-        "/usr/lib/vlc",
     ]
+    if not IS_WINDOWS:
+        multiarch = _linux_multiarch()
+        if multiarch:
+            candidates.append(os.path.join("/usr/lib", multiarch))
+            candidates.append(os.path.join("/lib", multiarch))
+        candidates.extend([
+            "/usr/lib",
+            "/usr/local/lib",
+            "/usr/lib64",
+            "/lib64",
+            "/snap/vlc/current/usr/lib",
+            "/usr/lib/vlc",
+        ])
+        ld_dir = _ldconfig_libvlc_dir()
+        if ld_dir:
+            candidates.append(ld_dir)
     found = shutil.which("vlc")
     if found:
-        candidates.append(os.path.dirname(found))
+        bindir = os.path.dirname(os.path.realpath(found))
+        candidates.append(bindir)
+        candidates.append(os.path.join(os.path.dirname(bindir), "lib"))
     for folder in candidates:
         if _has_libvlc(folder):
             return folder
+        if folder:
+            nested = os.path.join(folder, "vlc")
+            if _has_libvlc(nested):
+                return nested
+    return None
+
+
+def _vlc_plugin_dir(vlc_dir):
+    candidates = [
+        os.path.join(vlc_dir, "plugins"),
+        os.path.join(vlc_dir, "vlc", "plugins"),
+        os.path.join(os.path.dirname(vlc_dir), "vlc", "plugins"),
+        "/usr/lib/vlc/plugins",
+    ]
+    multiarch = _linux_multiarch()
+    if multiarch:
+        candidates.append(os.path.join("/usr/lib", multiarch, "vlc", "plugins"))
+        candidates.append(os.path.join("/lib", multiarch, "vlc", "plugins"))
+    snap = "/snap/vlc/current/usr/lib/vlc/plugins"
+    candidates.append(snap)
+    for path in candidates:
+        if path and os.path.isdir(path):
+            return path
     return None
 
 
@@ -597,13 +746,15 @@ class Player:
     """用已安裝的 VLC 在指定視窗裡播放。時間單位是秒。"""
 
     def __init__(self, vlc_dir):
-        plugins = os.path.join(vlc_dir, "plugins")
-        if not os.path.isdir(plugins) and os.path.isdir(os.path.join(vlc_dir, "vlc", "plugins")):
-            plugins = os.path.join(vlc_dir, "vlc", "plugins")
-        os.environ["VLC_PLUGIN_PATH"] = plugins
+        plugins = _vlc_plugin_dir(vlc_dir)
+        if plugins:
+            os.environ["VLC_PLUGIN_PATH"] = plugins
         os.environ["PATH"] = vlc_dir + os.pathsep + os.environ.get("PATH", "")
         if hasattr(os, "add_dll_directory"):
             self._dll_dir = os.add_dll_directory(vlc_dir)
+        if not IS_WINDOWS:
+            # Tk uses X11/XWayland; keep VLC on the X11 video output so it can embed.
+            os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
         loader = ctypes.WinDLL if IS_WINDOWS else ctypes.CDLL
         core_path = _find_lib(vlc_dir, "libvlccore")
         lib_path = _find_lib(vlc_dir, "libvlc")
@@ -623,11 +774,11 @@ class Player:
         if IS_WINDOWS:
             args.append("--vout=direct3d11")
         else:
-            args.append("--no-xlib")
-        encoded = [item.encode("utf-8") for item in args]
-        argv = (ctypes.c_char_p * len(encoded))(*encoded)
-        self._keep = (encoded, argv)
-        self.instance = self.lib.libvlc_new(len(encoded), argv)
+            args.extend(["--no-xlib", "--no-video-deco", "--vout=xcb_x11"])
+        self.instance = self._new_instance(args)
+        if not self.instance and not IS_WINDOWS:
+            fallback = [item for item in args if item != "--vout=xcb_x11"]
+            self.instance = self._new_instance(fallback)
         if not self.instance:
             raise RuntimeError(self.error() or "VLC 沒有啟動")
         self.player = None
@@ -635,6 +786,12 @@ class Player:
         self._audio_index = None
         self._audio_ready = True
         self._pending_ms = None
+
+    def _new_instance(self, args):
+        encoded = [item.encode("utf-8") for item in args]
+        argv = (ctypes.c_char_p * len(encoded))(*encoded)
+        self._keep = (encoded, argv)
+        return self.lib.libvlc_new(len(encoded), argv)
 
     def _bind(self):
         lib = self.lib
@@ -920,6 +1077,7 @@ class App:
         else:
             self.player_error = "這台電腦找不到 VLC。"
         self._build()
+        self._apply_icon()
         self._render_status()
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         if not IS_WINDOWS:
@@ -956,6 +1114,20 @@ class App:
             except tk.TclError:
                 pass
         return family
+
+    def _apply_icon(self):
+        icon = ensure_icon()
+        if not icon:
+            return
+        try:
+            image = tk.PhotoImage(file=icon)
+        except tk.TclError:
+            return
+        try:
+            self.root.iconphoto(True, image)
+        except tk.TclError:
+            return
+        self._icon = image
 
     def _build(self):
         family = self._font()
@@ -1264,9 +1436,12 @@ class App:
 
     def _close(self):
         self.stop_transcribe.set()
+        stop_ffmpeg_procs()
         if self.save_after is not None:
             self.root.after_cancel(self.save_after)
             self.save_txt(announce=False)
+        if self.worker and self.worker.is_alive():
+            self.worker.join(timeout=1.0)
         if self.player:
             self.player.release()
             self.player = None
@@ -1277,7 +1452,8 @@ class App:
             self.events.append((kind, payload))
 
     def _import(self):
-        path = filedialog.askopenfilename(title="匯入影片", filetypes=MEDIA_TYPES)
+        initial = os.path.dirname(self.media) if self.media else os.path.expanduser("~")
+        path = filedialog.askopenfilename(title="匯入影片", initialdir=initial, filetypes=MEDIA_TYPES)
         if path:
             self.import_path(path)
 
@@ -1948,7 +2124,7 @@ class App:
                     folder, device=device, compute_type=compute, cpu_threads=threads
                 )
             self._post("status", (job, "正在讀聲音..."))
-            audio = load_audio(path, stream_index)
+            audio = load_audio(path, stream_index, stop_event=self.stop_transcribe)
             duration = len(audio) / 16000.0 if len(audio) else 0
             heard = f"「{label}」" if label else "這條音軌"
             self._post(
@@ -2108,20 +2284,57 @@ class App:
         self._set_status("　".join(bit for bit in bits if bit))
 
 
+def decode_cli_path(raw):
+    if not raw:
+        return None
+    if raw.lower().startswith("file:"):
+        from urllib.parse import unquote, urlparse
+        from urllib.request import url2pathname
+
+        parsed = urlparse(raw)
+        if parsed.scheme.lower() != "file":
+            return None
+        host = (parsed.netloc or "").lower()
+        if host not in ("", "localhost"):
+            return None
+        path = url2pathname(unquote(parsed.path))
+        if IS_WINDOWS and path.startswith("/") and len(path) > 2 and path[2] == ":":
+            path = path[1:]
+        return path
+    return raw
+
+
 def initial_path(argv):
     for raw in argv[1:]:
-        if raw and raw.startswith("file://"):
-            from urllib.parse import unquote, urlparse
-            raw = unquote(urlparse(raw).path)
-            if IS_WINDOWS and len(raw) > 2 and raw[0] == "/" and raw[2] == ":":
-                raw = raw[1:]
-        if raw and os.path.isfile(raw):
-            return os.path.abspath(raw)
+        path = decode_cli_path(raw)
+        if path and os.path.isfile(path):
+            return os.path.abspath(path)
     return None
+
+
+def ensure_icon():
+    png = os.path.join(ROOT, "對稿.png")
+    if os.path.isfile(png):
+        return png
+    encoded = os.path.join(ROOT, "對稿.png.b64")
+    if not os.path.isfile(encoded):
+        return None
+    try:
+        import base64
+
+        data = base64.b64decode(open(encoded, "rb").read())
+        if not data.startswith(b"\x89PNG"):
+            return None
+        with open(png, "wb") as handle:
+            handle.write(data)
+        return png
+    except (OSError, ValueError):
+        return None
 
 
 def main():
     enable_dpi()
+    ensure_icon()
     root = tk.Tk()
     App(root, initial=initial_path(sys.argv))
     root.mainloop()
