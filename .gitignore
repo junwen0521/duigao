@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 虛擬環境
+.venv/
+venv/
+env/
+
+# 語音模型與權重（請另外下載，不要放進 Git）
+fw-turbo/
+models/
+*.bin
+*.onnx
+*.pt
+*.safetensors
+ctranslate2*/
+
+# 本機解壓的系統套件、測試紀錄與備份
+.localdebs/
+.linux/
+*.log
+*.bak
+*.orig
+*.before-*
+
+# 影片、音檔與產生的字幕
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# 編輯器與系統檔
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
